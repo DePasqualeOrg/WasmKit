@@ -1,5 +1,13 @@
 import SystemPackage
 
+#if canImport(Darwin)
+import Darwin
+#elseif canImport(Glibc)
+import Glibc
+#elseif canImport(Musl)
+import Musl
+#endif
+
 struct DirEntry {
     let preopenPath: String?
     let fd: FileDescriptor
@@ -131,6 +139,34 @@ extension DirEntry: WASIDir, FdWASIEntry {
                 try destDir.createSymlink(original: FilePath(sourcePath), link: FilePath(destBasename))
             }
         }
+    }
+
+    func link(from sourcePath: String, toDir newDir: any WASIDir, to destPath: String, symlinkFollow: Bool) throws {
+        #if os(Windows)
+            throw WASIAbi.Errno.ENOSYS
+        #else
+            guard let newDir = newDir as? Self else {
+                throw WASIAbi.Errno.EBADF
+            }
+            let sourceResult = try SandboxPrimitives.openParent(start: fd, path: sourcePath)
+            let destResult = try SandboxPrimitives.openParent(start: newDir.fd, path: destPath)
+            try sourceResult.withFields { sourceDir, sourceBasename in
+                try destResult.withFields { destDir, destBasename in
+                    var flags: Int32 = 0
+                    if symlinkFollow {
+                        flags |= AT_SYMLINK_FOLLOW
+                    }
+                    try WASIAbi.Errno.translatingPlatformErrno {
+                        let rc = sourceBasename.withCString { srcName in
+                            destBasename.withCString { dstName in
+                                linkat(sourceDir.rawValue, srcName, destDir.rawValue, dstName, flags)
+                            }
+                        }
+                        if rc != 0 { throw Errno(rawValue: errno) }
+                    }
+                }
+            }
+        #endif
     }
 
     func rename(from sourcePath: String, toDir newDir: any WASIDir, to destPath: String) throws {

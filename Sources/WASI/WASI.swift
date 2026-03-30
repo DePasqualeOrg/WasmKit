@@ -1798,7 +1798,16 @@ final class WASIImplementation {
         oldFd: WASIAbi.Fd, oldFlags: WASIAbi.LookupFlags, oldPath: String,
         newFd: WASIAbi.Fd, newPath: String
     ) throws {
-        throw WASIAbi.Errno.ENOTSUP
+        guard case .directory(let oldDir) = fdTable[oldFd] else {
+            throw WASIAbi.Errno.EBADF
+        }
+        guard case .directory(let newDir) = fdTable[newFd] else {
+            throw WASIAbi.Errno.EBADF
+        }
+        try oldDir.link(
+            from: oldPath, toDir: newDir, to: newPath,
+            symlinkFollow: oldFlags.contains(.SYMLINK_FOLLOW)
+        )
     }
 
     /// Open a file or directory.

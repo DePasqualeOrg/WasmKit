@@ -94,7 +94,10 @@ struct MemoryDirEntry: WASIDir {
     }
 
     func symlink(from sourcePath: String, to destPath: String) throws {
-        // Symlinks not supported in memory filesystem
+        throw WASIAbi.Errno.ENOTSUP
+    }
+
+    func link(from sourcePath: String, toDir newDir: any WASIDir, to destPath: String, symlinkFollow: Bool) throws {
         throw WASIAbi.Errno.ENOTSUP
     }
 
