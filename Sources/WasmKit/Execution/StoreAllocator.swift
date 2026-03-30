@@ -1,4 +1,5 @@
 import WasmParser
+import os
 
 /// A simple bump allocator for a single type.
 class BumpAllocator<T: ~Copyable> {
@@ -167,18 +168,29 @@ struct Interned<T: Internable>: Equatable, Hashable {
 }
 
 /// A deduplicating interner for values of type `Item`.
+///
+/// Thread-safe: multiple Stores sharing a single Engine may call
+/// `intern` and `resolve` concurrently from different threads.
 class Interner<Item: Hashable & Internable> {
     private var itemByIntern: [Item]
     private var internByItem: [Item: Interned<Item>]
+    private let lock = os_unfair_lock_t.allocate(capacity: 1)
 
     init() {
         itemByIntern = []
         internByItem = [:]
+        lock.initialize(to: os_unfair_lock())
+    }
+
+    deinit {
+        lock.deallocate()
     }
 
     /// Interns the given `item` and returns an interned value.
     /// If the item is already interned, returns the existing interned value.
     func intern(_ item: Item) -> Interned<Item> {
+        os_unfair_lock_lock(lock)
+        defer { os_unfair_lock_unlock(lock) }
         if let interned = internByItem[item] {
             return interned
         }
@@ -191,6 +203,8 @@ class Interner<Item: Hashable & Internable> {
 
     /// Resolves the given `interned` value to the original value.
     func resolve(_ interned: Interned<Item>) -> Item {
+        os_unfair_lock_lock(lock)
+        defer { os_unfair_lock_unlock(lock) }
         return itemByIntern[Int(interned.id)]
     }
 }
