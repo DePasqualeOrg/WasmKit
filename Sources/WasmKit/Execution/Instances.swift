@@ -1,4 +1,4 @@
-import Synchronization
+import os
 import WasmParser
 
 @_exported import struct WasmParser.GlobalType
@@ -585,7 +585,7 @@ struct MemoryEntity: ~Copyable {
     private var storage: Storage
     let maxPageCount: UInt64
     let limit: Limits
-    let sharedMutex: Mutex<Void>?
+    let sharedMutex: OSAllocatedUnfairLock<Void>?
 
     init(_ memoryType: MemoryType, engineConfiguration: EngineConfiguration, resourceLimiter: any ResourceLimiter) throws {
         let byteSize = Int(memoryType.min) * Self.pageSize
@@ -596,7 +596,7 @@ struct MemoryEntity: ~Copyable {
         let defaultMaxPageCount = Self.maxPageCount(isMemory64: memoryType.isMemory64)
         maxPageCount = memoryType.max ?? defaultMaxPageCount
         limit = memoryType
-        sharedMutex = memoryType.shared ? Mutex<Void>(()) : nil
+        sharedMutex = memoryType.shared ? OSAllocatedUnfairLock(initialState: ()) : nil
     }
 
     deinit {

@@ -8,24 +8,24 @@
 /// API design inspired by WebKit's ParkingLot:
 /// https://github.com/WebKit/WebKit/blob/main/Source/WTF/wtf/ParkingLot.h
 
-import Synchronization
+import os
 
 /// Represents a thread waiting on a memory address
 final class WaitingThread: @unchecked Sendable {
-    let isWoken: Atomic<Bool>
+    let isWoken: OSAllocatedUnfairLock<Bool>
 
     init() {
-        self.isWoken = Atomic(false)
+        self.isWoken = OSAllocatedUnfairLock(initialState: false)
     }
 }
 
 /// Manages waiting threads for atomic memory operations.
 final class AtomicParkingLot {
     /// Synchronized map from memory address to waiting threads
-    private let lock: Mutex<[UInt64: [WaitingThread]]>
+    private let lock: OSAllocatedUnfairLock<[UInt64: [WaitingThread]]>
 
     init() {
-        self.lock = Mutex([:])
+        self.lock = OSAllocatedUnfairLock(initialState: [:])
     }
 
     /// Parks the thread in a queue associated with the given address.
@@ -60,13 +60,13 @@ final class AtomicParkingLot {
         // Initialize thread state if needed
         let thread = threadState.thread ?? WaitingThread()
         threadState.thread = thread
-        thread.isWoken.store(false, ordering: .relaxed)
+        thread.isWoken.withLockUnchecked { $0 = false }
 
         // Register this thread as waiting
-        let shouldBlock = lock.withLock { registry -> Bool in
+        let shouldBlock = lock.withLockUnchecked { registry -> Bool in
             // Re-check condition while holding lock
             if !validate() {
-                thread.isWoken.store(true, ordering: .relaxed)
+                thread.isWoken.withLockUnchecked { $0 = true }
                 return false
             }
 
@@ -76,7 +76,7 @@ final class AtomicParkingLot {
         }
 
         // Exit early if condition no longer holds
-        if !shouldBlock || thread.isWoken.load(ordering: .acquiring) {
+        if !shouldBlock || thread.isWoken.withLock({ $0 }) {
             return WaitOutcome.mismatch
         }
 
@@ -85,7 +85,7 @@ final class AtomicParkingLot {
         var expired = false
         var spinCount = 1
 
-        while !thread.isWoken.load(ordering: .acquiring) {
+        while !thread.isWoken.withLock({ $0 }) {
             if let deadlineTime = deadlineTime {
                 let currentTime = ContinuousClock.now
                 if currentTime >= deadlineTime {
@@ -103,7 +103,7 @@ final class AtomicParkingLot {
 
         // Clean up if we timed out
         if expired {
-            lock.withLock { registry in
+            lock.withLockUnchecked { registry in
                 if var threads = registry[address] {
                     threads.removeAll { $0 === thread }
                     if threads.isEmpty {
@@ -132,7 +132,7 @@ final class AtomicParkingLot {
 
         var wokenCount: UInt32 = 0
 
-        lock.withLock { registry in
+        lock.withLockUnchecked { registry in
             guard var threads = registry[address], !threads.isEmpty else {
                 return
             }
@@ -149,7 +149,7 @@ final class AtomicParkingLot {
 
             // Signal waiting threads
             for thread in toWake {
-                thread.isWoken.store(true, ordering: .releasing)
+                thread.isWoken.withLockUnchecked { $0 = true }
             }
 
             wokenCount = UInt32(wakeCount)
